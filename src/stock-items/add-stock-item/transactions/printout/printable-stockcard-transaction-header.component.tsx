@@ -3,7 +3,6 @@ import { type ConfigObject } from '../../../../config-schema';
 import styles from './printable-transaction-header.scss';
 import { useConfig } from '@openmrs/esm-framework';
 import { useTranslation } from 'react-i18next';
-import { startCase } from 'lodash-es';
 
 interface PrintableTransactionHeaderProps {
   itemName: string;
@@ -44,7 +43,8 @@ const PrintableStockcardTransactionHeader: React.FC<PrintableTransactionHeaderPr
       <div className={styles.printableBody}>
         <div className={styles.transactionDetails}>
           <p className={styles.itemHeading}>{t('itemName', 'Item name')}</p>
-          <p className={styles.itemLabel}>{startCase(itemName)}</p>
+          {/* As named: start-casing it dropped the « / » of « 10mg/ml » */}
+          <p className={styles.itemLabel}>{itemName}</p>
         </div>
       </div>
     </div>

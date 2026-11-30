@@ -5,12 +5,9 @@ import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
 import { useParties } from '../../../stock-lookups/stock-lookups.resource';
 import { type StockItemTransactionDTO } from '../../../core/api/types/stockItem/StockItemTransaction';
+import { StockItemOnly } from '../../../core/api/types/stockItem/StockItem';
 import { type Party } from '../../../core/api/types/Party';
-import {
-  type StockItemInventoryFilter,
-  useStockItemInventory,
-  useStockItemTransactions,
-} from '../../stock-items.resource';
+import { type StockItemInventoryFilter, useStockItemTransactions } from '../../stock-items.resource';
 
 /**
  * The server bounds of a period picked as calendar days: local midnight to the last millisecond of the
@@ -65,6 +62,79 @@ export async function fetchPrintTransactions(filter: StockItemInventoryFilter) {
       return { rows: rows.slice(0, PRINT_MAX_ROWS), truncated: true };
     }
   }
+}
+
+/** What a balance is computed from: the server sends the factor as a number, the DTO types it as a string */
+type BalanceMovement = { quantity?: number; packagingUomFactor?: number | string; dateCreated?: Date | string };
+
+/** A movement's quantity in the item's dispensing unit (the packaging unit's factor applied) */
+export const quantityInDispensingUnit = (transaction: BalanceMovement) =>
+  Number(transaction?.quantity ?? 0) * Number(transaction?.packagingUomFactor ?? 1);
+
+/** Sums of factors such as 0.1 are kept to four decimals, so a balance does not print as 0.30000000000000004 */
+const roundQuantity = (quantity: number) => Math.round(quantity * 10000) / 10000;
+
+/**
+ * The stock of the item, in its dispensing unit, from every movement created at or before `date` (the
+ * inventory endpoint's `date`: `dateCreated <= date`), at the filter's party or in every location when it
+ * has none. Expired batches count: the movements printed with it count them too. No date: the stock now.
+ * Without `v` the server answers rows with no fields (`{"results":[{}],"total":132.0}`), so the default
+ * representation is asked; the stock is the answer's `total` when it is a number, else the rows' quantities.
+ */
+export async function fetchStockBalance(filter: StockItemInventoryFilter, date?: string | null) {
+  const query = toQueryParams<StockItemInventoryFilter>({
+    v: ResourceRepresentation.Default,
+    stockItemUuid: filter?.stockItemUuid,
+    partyUuid: filter?.partyUuid,
+    groupBy: StockItemOnly,
+    excludeExpired: false,
+    date,
+  });
+  const response = await openmrsFetch(`${restBaseUrl}/stockmanagement/stockiteminventory${query}`);
+  if (typeof response?.data?.total === 'number') {
+    return roundQuantity(response.data.total);
+  }
+  const results = (response?.data?.results ?? []) as Array<{ quantity?: number }>;
+  return roundQuantity(results.reduce((sum, row) => sum + Number(row?.quantity ?? 0), 0));
+}
+
+/**
+ * The movements in date order (oldest first; the server lists them newest first), each with `balance`: the
+ * stock after it, in the dispensing unit. From the stock before the first one (`opening`), or, when only the
+ * newest movements were collected, back from the stock after the last one (`closing`).
+ */
+export function withRunningBalance<T extends BalanceMovement>(
+  transactions: Array<T>,
+  anchor: { opening: number } | { closing: number },
+): Array<T & { balance: number }> {
+  const time = (transaction: T) => new Date(transaction?.dateCreated ?? 0).getTime() || 0;
+  // Reversed first, so movements created at the same instant keep the server's order (by id)
+  const ordered = [...transactions].reverse().sort((a, b) => time(a) - time(b));
+  const total = ordered.reduce((sum, transaction) => sum + quantityInDispensingUnit(transaction), 0);
+  let balance = 'opening' in anchor ? anchor.opening : anchor.closing - total;
+  return ordered.map((transaction) => {
+    balance += quantityInDispensingUnit(transaction);
+    return { ...transaction, balance: roundQuantity(balance) };
+  });
+}
+
+/**
+ * The bin card's movements (the filtered list, see `fetchPrintTransactions`) in date order, each with the
+ * stock after it at the filtered location (every location when none is chosen). The first starts from the
+ * stock just before the period (none before an open start); a list cut at `PRINT_MAX_ROWS` keeps its newest
+ * movements, so its balances run back from the stock at the end of the period instead.
+ */
+export async function fetchBinCardTransactions(filter: StockItemInventoryFilter) {
+  const { rows, truncated } = await fetchPrintTransactions(filter);
+  if (truncated) {
+    const closing = await fetchStockBalance(filter, filter?.dateMax);
+    return { rows: withRunningBalance(rows, { closing }), truncated };
+  }
+  // `date` includes its instant, the period starts at `dateMin`: the last millisecond before it
+  const opening = filter?.dateMin
+    ? await fetchStockBalance(filter, new Date(new Date(filter.dateMin).getTime() - 1).toISOString())
+    : 0;
+  return { rows: withRunningBalance(rows, { opening }), truncated };
 }
 
 /** A day typed in a date picker box as DD/MM/YYYY; null when empty or not a real date */
@@ -154,9 +224,6 @@ export function useStockItemsTransactions(filter?: StockItemInventoryFilter) {
     return location ? { ...rest, partyUuid: partyUuidForLocation(parties?.results, location) } : rest;
   }, [stockItemFilter, parties]);
   const { items, isLoading, error } = useStockItemTransactions(transactionFilter);
-  // The balance is the item's stock now: the period does not apply to it
-  const inventoryFilter = useMemo(() => ({ ...stockItemFilter, dateMin: null, dateMax: null }), [stockItemFilter]);
-  const { items: inventory } = useStockItemInventory(inventoryFilter);
 
   const tableHeaders = useMemo(
     () => [
@@ -258,7 +325,6 @@ export function useStockItemsTransactions(filter?: StockItemInventoryFilter) {
     setPartyUuid,
     setStockBatchUuid,
     binCardHeaders,
-    inventory: inventory,
     transactionFilter,
   };
 }
