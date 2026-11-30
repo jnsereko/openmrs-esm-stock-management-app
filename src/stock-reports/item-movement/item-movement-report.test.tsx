@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { useConfig } from '@openmrs/esm-framework';
 import {
   type StockItemInventoryFilter,
-  useStockItemInventory,
+  useStockItem,
   useStockItems,
   useStockItemTransactions,
 } from '../../stock-items/stock-items.resource';
@@ -16,7 +16,7 @@ import ItemMovementReport, { currentMonthPeriod } from './item-movement-report.c
 vi.mock('../../stock-items/stock-items.resource', () => ({
   useStockItems: vi.fn(),
   useStockItemTransactions: vi.fn(),
-  useStockItemInventory: vi.fn(),
+  useStockItem: vi.fn(),
 }));
 vi.mock('../../stock-lookups/stock-lookups.resource', () => ({
   useParties: vi.fn(),
@@ -56,7 +56,7 @@ describe('Item movement report', () => {
       isLoading: false,
       error: null,
     } as never);
-    vi.mocked(useStockItemInventory).mockReturnValue({ items: { total: 0 } } as never);
+    vi.mocked(useStockItem).mockReturnValue({ item: { dispensingUnitName: 'Comprimé' } } as never);
     vi.mocked(useParties).mockReturnValue({
       items: { results: [{ uuid: 'party-a', locationUuid: 'loc-a', name: 'Pharmacie centrale' }] },
       isLoading: false,

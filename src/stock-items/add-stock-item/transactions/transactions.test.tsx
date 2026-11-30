@@ -1,19 +1,18 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, render, renderHook, screen } from '@testing-library/react';
+import { type StockItemInventoryFilter, useStockItem, useStockItemTransactions } from '../../stock-items.resource';
 import {
-  type StockItemInventoryFilter,
-  useStockItemInventory,
-  useStockItemTransactions,
-} from '../../stock-items.resource';
-import {
+  fetchBinCardTransactions,
   fetchPrintTransactions,
+  fetchStockBalance,
   partyUuidForLocation,
   PRINT_MAX_ROWS,
   PRINT_PAGE_SIZE,
   parseTypedDate,
   toTransactionPeriod,
   useStockItemsTransactions,
+  withRunningBalance,
 } from './transactions.resource';
 import { openmrsFetch } from '@openmrs/esm-framework';
 import { toQueryParams } from '../../../core/api/api';
@@ -23,6 +22,7 @@ import Transactions from './transactions.component';
 // Every text goes through t: shown as « t:key », an English literal shows as itself (#638)
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
+    i18n: { language: 'en' },
     t: (key: string, _default?: string, options?: Record<string, unknown>) =>
       `t:${key}` +
       (options
@@ -35,33 +35,43 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('../../stock-items.resource', () => ({
   useStockItemTransactions: vi.fn(),
-  useStockItemInventory: vi.fn(),
+  useStockItem: vi.fn(),
 }));
 vi.mock('../../../stock-lookups/stock-lookups.resource', () => ({
   useParties: vi.fn(),
   useStockTagLocations: () => ({ stockLocations: [] }),
 }));
 vi.mock('../../../core/components/table/table.component', () => ({
-  default: ({ columns, data }) => (
-    <table>
-      <tbody>
-        <tr>
-          {columns.map((column) => (
-            <th key={column.key}>{column.header}</th>
-          ))}
-        </tr>
-        {data.map((row) => (
-          <tr key={row.id}>
+  default: ({ columns, data, children }) => (
+    <>
+      {children?.()}
+      <table>
+        <tbody>
+          <tr>
             {columns.map((column) => (
-              <td key={column.key}>{typeof row[column.key] === 'string' ? row[column.key] : null}</td>
+              <th key={column.key}>{column.header}</th>
             ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
+          {data.map((row) => (
+            <tr key={row.id}>
+              {columns.map((column) => (
+                <td key={column.key}>{typeof row[column.key] === 'string' ? row[column.key] : null}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   ),
 }));
-vi.mock('./printout/transactions-print-action.component', () => ({ default: () => null }));
+// The print button's props, to print from the tab as the button would
+const printAction = vi.hoisted(() => ({ props: null as null | { getPrintRows: () => Promise<{ rows: Array<any> }> } }));
+vi.mock('./printout/transactions-print-action.component', () => ({
+  default: (props) => {
+    printAction.props = props;
+    return null;
+  },
+}));
 vi.mock('./transaction-filters/transaction-locations-filter.component', () => ({ default: () => null }));
 vi.mock('../../../stock-operations/stock-operation-reference.component', () => ({ default: () => null }));
 
@@ -93,8 +103,8 @@ const mockResources = (transactions = [transaction]) => {
     isLoading: false,
     error: null,
   } as unknown as ReturnType<typeof useStockItemTransactions>);
-  vi.mocked(useStockItemInventory).mockReturnValue({ items: { total: 7 } } as unknown as ReturnType<
-    typeof useStockItemInventory
+  vi.mocked(useStockItem).mockReturnValue({ item: { dispensingUnitName: 'Comprimé' } } as unknown as ReturnType<
+    typeof useStockItem
   >);
 };
 
@@ -139,10 +149,6 @@ describe('Stock item transactions', () => {
     expect(lastFilter().startIndex).toBe(0);
     expect(new Date(lastFilter().dateMin)).toEqual(new Date(2026, 10, 24));
     expect(new Date(lastFilter().dateMax)).toEqual(new Date(2026, 10, 25, 23, 59, 59, 999));
-    // The balance is the stock now: the period is not applied to it
-    const inventoryFilter = vi.mocked(useStockItemInventory).mock.calls.at(-1)[0] as StockItemInventoryFilter;
-    expect(inventoryFilter.dateMin).toBeNull();
-
     act(() => result.current.setCurrentPage(2));
     act(() => result.current.setLocationUuid('loc-a'));
     expect(lastFilter().startIndex).toBe(0);
@@ -166,10 +172,6 @@ describe('Stock item transactions', () => {
     act(() => result.current.setLocationUuid('loc-b'));
     expect(lastFilter().partyUuid).toBe('party-b');
     expect(lastFilter().locationUuid).toBeUndefined();
-    // The balance endpoint resolves the location itself
-    const inventoryFilter = vi.mocked(useStockItemInventory).mock.calls.at(-1)[0] as StockItemInventoryFilter;
-    expect(inventoryFilter.locationUuid).toBe('loc-b');
-
     // « All locations » removes the filter
     act(() => result.current.setLocationUuid(''));
     expect(lastFilter().partyUuid).toBeUndefined();
@@ -209,7 +211,10 @@ describe('Stock item transactions', () => {
     const { rows, truncated } = await fetchPrintTransactions(result.current.transactionFilter);
     expect(rows).toHaveLength(230);
     expect(truncated).toBe(false);
-    const urls = vi.mocked(openmrsFetch).mock.calls.slice(-3).map((call) => call[0] as string);
+    const urls = vi
+      .mocked(openmrsFetch)
+      .mock.calls.slice(-3)
+      .map((call) => call[0] as string);
     expect(urls).toHaveLength(3);
     urls.forEach((url) => {
       expect(url).toContain(`limit=${PRINT_PAGE_SIZE}`);
@@ -260,5 +265,111 @@ describe('Stock item transactions', () => {
     expect(parseTypedDate('')).toBeNull();
     expect(parseTypedDate('31/02/2026')).toBeNull();
     expect(parseTypedDate('24/11')).toBeNull();
+  });
+
+  describe('bin card balance (#945)', () => {
+    const movement = (uuid: string, day: number, quantity: number, packagingUomFactor: number | string = 1) => ({
+      ...transaction,
+      uuid,
+      dateCreated: new Date(2026, 10, day, 10),
+      quantity,
+      packagingUomFactor,
+    });
+    // As the server lists them: newest first
+    const newestFirst = [movement('c', 15, -2, 10), movement('b', 14, -30), movement('a', 13, 100)];
+
+    it('gives each movement the stock after it, oldest first, from the stock before the period', () => {
+      const rows = withRunningBalance(newestFirst, { opening: 40 });
+      expect(rows.map((row) => row.uuid)).toEqual(['a', 'b', 'c']);
+      // A box of 10 counts 10 dispensing units
+      expect(rows.map((row) => row.balance)).toEqual([140, 110, 90]);
+    });
+
+    it('runs back from the stock at the end when only the newest movements were collected', () => {
+      expect(withRunningBalance(newestFirst, { closing: 90 }).map((row) => row.balance)).toEqual([140, 110, 90]);
+    });
+
+    it('keeps the server order for movements of the same instant, and decimal factors exact', () => {
+      const sameInstant = [movement('out', 13, -1, '0.1'), movement('in', 13, 3, '0.1')];
+      const rows = withRunningBalance(sameInstant, { opening: 0 });
+      expect(rows.map((row) => row.uuid)).toEqual(['in', 'out']);
+      expect(rows.map((row) => row.balance)).toEqual([0.3, 0.2]);
+    });
+
+    it('asks the stock just before the period, at the printed location, expired batches included', async () => {
+      vi.mocked(openmrsFetch).mockReset();
+      vi.mocked(openmrsFetch)
+        .mockResolvedValueOnce({ data: { results: newestFirst, totalCount: 3 } } as never)
+        .mockResolvedValueOnce({ data: { results: [{ quantity: 25 }, { quantity: 15 }] } } as never);
+      const dateMin = new Date(2026, 10, 13).toISOString();
+      const filter = { stockItemUuid: 'item-uuid', partyUuid: 'party-b', dateMin, dateMax: null };
+
+      const { rows, truncated } = await fetchBinCardTransactions(filter);
+      expect(truncated).toBe(false);
+      expect(rows.map((row) => row.balance)).toEqual([140, 110, 90]);
+
+      const url = new URL(vi.mocked(openmrsFetch).mock.calls[1][0] as string, 'http://x');
+      expect(url.pathname).toMatch(/\/stockmanagement\/stockiteminventory$/);
+      expect(url.searchParams.get('stockItemUuid')).toBe('item-uuid');
+      expect(url.searchParams.get('partyUuid')).toBe('party-b');
+      expect(url.searchParams.get('excludeExpired')).toBe('false');
+      expect(url.searchParams.get('groupBy')).toBe('StockItemOnly');
+      // The server counts movements created at or before `date`: the last millisecond before the period
+      expect(new Date(url.searchParams.get('date')).getTime()).toBe(new Date(dateMin).getTime() - 1);
+    });
+
+    it('starts from nothing without a start date, and sums every location when none is chosen', async () => {
+      vi.mocked(openmrsFetch).mockReset();
+      vi.mocked(openmrsFetch).mockResolvedValueOnce({ data: { results: newestFirst, totalCount: 3 } } as never);
+      const { rows } = await fetchBinCardTransactions({ stockItemUuid: 'item-uuid' });
+      expect(rows.map((row) => row.balance)).toEqual([100, 70, 50]);
+      expect(openmrsFetch).toHaveBeenCalledTimes(1);
+
+      vi.mocked(openmrsFetch).mockReset();
+      vi.mocked(openmrsFetch).mockResolvedValueOnce({ data: { results: [{ quantity: 4 }] } } as never);
+      expect(await fetchStockBalance({ stockItemUuid: 'item-uuid' }, null)).toBe(4);
+      const url = vi.mocked(openmrsFetch).mock.calls[0][0] as string;
+      expect(url).not.toMatch(/partyUuid=|locationUuid=|date=/);
+    });
+
+    it('runs a list cut at the cap back from the stock at the end of the period', async () => {
+      vi.mocked(openmrsFetch).mockReset();
+      vi.mocked(openmrsFetch).mockImplementation(async (url: string) =>
+        url.includes('stockiteminventory')
+          ? ({ data: { results: [{ quantity: 500 }] } } as never)
+          : ({
+              data: {
+                results: Array.from({ length: PRINT_PAGE_SIZE }, (_, i) => movement(`m${i}`, 13, -1)),
+                totalCount: 99999,
+              },
+            } as never),
+      );
+      const dateMax = new Date(2026, 10, 30, 23, 59, 59, 999).toISOString();
+      const { rows, truncated } = await fetchBinCardTransactions({ stockItemUuid: 'item-uuid', dateMax });
+      expect(truncated).toBe(true);
+      expect(rows.at(-1).balance).toBe(500);
+      expect(rows[0].balance).toBe(500 + PRINT_MAX_ROWS - 1);
+      const inventoryUrl = vi
+        .mocked(openmrsFetch)
+        .mock.calls.map((call) => call[0] as string)
+        .find((url) => url.includes('stockiteminventory'));
+      expect(new URL(inventoryUrl, 'http://x').searchParams.get('date')).toBe(dateMax);
+      vi.mocked(openmrsFetch).mockReset();
+    });
+
+    it('prints each balance in the dispensing unit, not the movement packaging unit', async () => {
+      mockResources([{ ...transaction, packagingUomName: 'Boîte', packagingUomFactor: 10 }]);
+      render(<Transactions stockItemUuid="item-uuid" />);
+      vi.mocked(openmrsFetch).mockReset();
+      vi.mocked(openmrsFetch).mockResolvedValueOnce({
+        data: { results: [{ ...transaction, quantity: 2, packagingUomName: 'Boîte', packagingUomFactor: 10 }] },
+      } as never);
+
+      const { rows } = await printAction.props.getPrintRows();
+      expect(rows.map((row) => row.balance)).toEqual(['20 Comprimé']);
+      expect(rows[0].totalin).toBe('20');
+      // The on-screen list carries no balance: it is not the stock after each movement
+      expect(screen.queryByText(/Comprimé$/)).not.toBeInTheDocument();
+    });
   });
 });

@@ -16,10 +16,11 @@ import {
   translateOperationTypeName,
 } from '../../../core/utils/translations';
 import { ResourceRepresentation } from '../../../core/api/api';
-import { type StockItemInventoryFilter } from '../../stock-items.resource';
+import { type StockItemInventoryFilter, useStockItem } from '../../stock-items.resource';
 import TransactionsPrintAction from './printout/transactions-print-action.component';
 import TransactionsLocationsFilter from './transaction-filters/transaction-locations-filter.component';
 import {
+  fetchBinCardTransactions,
   fetchPrintTransactions,
   parseTypedDate,
   toTransactionPeriod,
@@ -61,7 +62,6 @@ const Transactions: React.FC<TransactionsProps> = ({ stockItemUuid, defaultPerio
     currentPageSize,
     setPageSize,
     binCardHeaders,
-    inventory,
     transactionFilter,
   } = useStockItemsTransactions(stockItemFilter);
 
@@ -69,10 +69,12 @@ const Transactions: React.FC<TransactionsProps> = ({ stockItemUuid, defaultPerio
     setStockItemUuid(stockItemUuid);
   }, [stockItemUuid, setStockItemUuid]);
 
+  // The bin card's balances are in the item's dispensing unit, like its IN and OUT
+  const { item: stockItem } = useStockItem(stockItemUuid);
+  const dispensingUnitName = stockItem?.dispensingUnitName ?? '';
+
   const toRow = useCallback(
     (stockItemTransaction) => {
-      const balance = inventory?.total ?? '';
-
       return {
         ...stockItemTransaction,
         id: stockItemTransaction?.uuid,
@@ -153,17 +155,22 @@ const Transactions: React.FC<TransactionsProps> = ({ stockItemUuid, defaultPerio
           stockItemTransaction?.quantity < 0
             ? `${-1 * stockItemTransaction?.quantity * Number(stockItemTransaction.packagingUomFactor)}`
             : '',
-        balance: `${balance} ${stockItemTransaction?.packagingUomName ?? ''}`,
+        // Only a bin card's movements carry their balance (see fetchBinCardTransactions)
+        balance:
+          typeof stockItemTransaction?.balance === 'number'
+            ? `${stockItemTransaction.balance} ${dispensingUnitName}`.trim()
+            : '',
       };
     },
-    [inventory, t],
+    [dispensingUnitName, t],
   );
 
   const tableRows = useMemo(() => items?.map(toRow), [items, toRow]);
 
-  // The bin card prints every movement of the filtered list, not only the page shown
+  // The bin card prints every movement of the filtered list, not only the page shown, oldest first, each with
+  // the stock after it
   const getPrintRows = useCallback(async () => {
-    const { rows, truncated } = await fetchPrintTransactions(transactionFilter);
+    const { rows, truncated } = await fetchBinCardTransactions(transactionFilter);
     return { rows: rows.map(toRow), truncated };
   }, [transactionFilter, toRow]);
 
