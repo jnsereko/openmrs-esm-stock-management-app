@@ -300,7 +300,8 @@ describe('Stock item transactions', () => {
       vi.mocked(openmrsFetch).mockReset();
       vi.mocked(openmrsFetch)
         .mockResolvedValueOnce({ data: { results: newestFirst, totalCount: 3 } } as never)
-        .mockResolvedValueOnce({ data: { results: [{ quantity: 25 }, { quantity: 15 }] } } as never);
+        // What the server answers to v=default: the rows' fields and the total
+        .mockResolvedValueOnce({ data: { results: [{ quantity: 40 }], total: 40.0 } } as never);
       const dateMin = new Date(2026, 10, 13).toISOString();
       const filter = { stockItemUuid: 'item-uuid', partyUuid: 'party-b', dateMin, dateMax: null };
 
@@ -314,8 +315,27 @@ describe('Stock item transactions', () => {
       expect(url.searchParams.get('partyUuid')).toBe('party-b');
       expect(url.searchParams.get('excludeExpired')).toBe('false');
       expect(url.searchParams.get('groupBy')).toBe('StockItemOnly');
+      // Without a representation the rows come back empty (#945 on UAT)
+      expect(url.searchParams.get('v')).toBe('default');
       // The server counts movements created at or before `date`: the last millisecond before the period
       expect(new Date(url.searchParams.get('date')).getTime()).toBe(new Date(dateMin).getTime() - 1);
+    });
+
+    it('reads the stock from the total when the rows carry no quantity (the answer seen on UAT)', async () => {
+      vi.mocked(openmrsFetch).mockReset();
+      vi.mocked(openmrsFetch)
+        .mockResolvedValueOnce({ data: { results: newestFirst, totalCount: 3 } } as never)
+        .mockResolvedValueOnce({ data: { results: [{}], total: 132.0 } } as never);
+      const dateMin = new Date(2026, 10, 1).toISOString();
+      const { rows } = await fetchBinCardTransactions({ stockItemUuid: 'item-uuid', dateMin });
+      expect(rows.map((row) => row.balance)).toEqual([232, 202, 182]);
+
+      // An older module answers `total` as a list: the rows' quantities then
+      vi.mocked(openmrsFetch).mockReset();
+      vi.mocked(openmrsFetch).mockResolvedValueOnce({
+        data: { results: [{ quantity: 100 }, { quantity: 32 }], total: null },
+      } as never);
+      expect(await fetchStockBalance({ stockItemUuid: 'item-uuid' }, dateMin)).toBe(132);
     });
 
     it('starts from nothing without a start date, and sums every location when none is chosen', async () => {
@@ -326,7 +346,7 @@ describe('Stock item transactions', () => {
       expect(openmrsFetch).toHaveBeenCalledTimes(1);
 
       vi.mocked(openmrsFetch).mockReset();
-      vi.mocked(openmrsFetch).mockResolvedValueOnce({ data: { results: [{ quantity: 4 }] } } as never);
+      vi.mocked(openmrsFetch).mockResolvedValueOnce({ data: { results: [{ quantity: 4 }], total: 4.0 } } as never);
       expect(await fetchStockBalance({ stockItemUuid: 'item-uuid' }, null)).toBe(4);
       const url = vi.mocked(openmrsFetch).mock.calls[0][0] as string;
       expect(url).not.toMatch(/partyUuid=|locationUuid=|date=/);
@@ -336,7 +356,7 @@ describe('Stock item transactions', () => {
       vi.mocked(openmrsFetch).mockReset();
       vi.mocked(openmrsFetch).mockImplementation(async (url: string) =>
         url.includes('stockiteminventory')
-          ? ({ data: { results: [{ quantity: 500 }] } } as never)
+          ? ({ data: { results: [{}], total: 500.0 } } as never)
           : ({
               data: {
                 results: Array.from({ length: PRINT_PAGE_SIZE }, (_, i) => movement(`m${i}`, 13, -1)),

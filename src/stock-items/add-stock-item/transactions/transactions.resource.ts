@@ -78,9 +78,12 @@ const roundQuantity = (quantity: number) => Math.round(quantity * 10000) / 10000
  * The stock of the item, in its dispensing unit, from every movement created at or before `date` (the
  * inventory endpoint's `date`: `dateCreated <= date`), at the filter's party or in every location when it
  * has none. Expired batches count: the movements printed with it count them too. No date: the stock now.
+ * Without `v` the server answers rows with no fields (`{"results":[{}],"total":132.0}`), so the default
+ * representation is asked; the stock is the answer's `total` when it is a number, else the rows' quantities.
  */
 export async function fetchStockBalance(filter: StockItemInventoryFilter, date?: string | null) {
   const query = toQueryParams<StockItemInventoryFilter>({
+    v: ResourceRepresentation.Default,
     stockItemUuid: filter?.stockItemUuid,
     partyUuid: filter?.partyUuid,
     groupBy: StockItemOnly,
@@ -88,6 +91,9 @@ export async function fetchStockBalance(filter: StockItemInventoryFilter, date?:
     date,
   });
   const response = await openmrsFetch(`${restBaseUrl}/stockmanagement/stockiteminventory${query}`);
+  if (typeof response?.data?.total === 'number') {
+    return roundQuantity(response.data.total);
+  }
   const results = (response?.data?.results ?? []) as Array<{ quantity?: number }>;
   return roundQuantity(results.reduce((sum, row) => sum + Number(row?.quantity ?? 0), 0));
 }

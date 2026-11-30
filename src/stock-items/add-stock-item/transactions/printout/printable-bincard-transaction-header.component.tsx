@@ -1,5 +1,4 @@
 import React from 'react';
-import { startCase } from 'lodash-es';
 import { useTranslation } from 'react-i18next';
 import { useConfig } from '@openmrs/esm-framework';
 import { type ConfigObject } from '../../../../config-schema';
@@ -44,7 +43,8 @@ const PrintableBincardTransactionHeader: React.FC<PrintableTransactionHeaderProp
       <div className={styles.printableBody}>
         <div className={styles.transactionDetails}>
           <p className={styles.itemHeading}>{t('itemName', 'Item name')}</p>
-          <p className={styles.itemLabel}>{startCase(itemName)}</p>
+          {/* As named: start-casing it dropped the « / » of « 10mg/ml » */}
+          <p className={styles.itemLabel}>{itemName}</p>
         </div>
       </div>
     </div>

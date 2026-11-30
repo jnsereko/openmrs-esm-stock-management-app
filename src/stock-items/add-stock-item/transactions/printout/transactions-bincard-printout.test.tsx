@@ -21,9 +21,10 @@ const data = [
 describe('Bin card printout', () => {
   it('renders every movement it is given, with the item name', () => {
     vi.mocked(useConfig).mockReturnValue({ logo: { src: null, alt: 'Logo', name: 'Hospital' } });
-    render(<TransactionsBincardPrintout title="paracetamol" columns={columns} data={data} />);
+    render(<TransactionsBincardPrintout title="Cetirizine Sirop 10mg/ml" columns={columns} data={data} />);
 
-    expect(screen.getByText('Paracetamol')).toBeInTheDocument();
+    // As named: start-casing printed « Cetirizine Sirop 10 Mg Ml » (#945)
+    expect(screen.getByText('Cetirizine Sirop 10mg/ml')).toBeInTheDocument();
     expect(screen.getByText('Stock Issue')).toBeInTheDocument();
     expect(screen.getByText('Receipt')).toBeInTheDocument();
     expect(screen.getByText('Hospital')).toBeInTheDocument();
