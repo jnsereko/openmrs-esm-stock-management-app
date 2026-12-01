@@ -189,13 +189,20 @@ const Transactions: React.FC<TransactionsProps> = ({ stockItemUuid, defaultPerio
     setStockItemFilter((previous) => ({ ...previous, ...toTransactionPeriod(from, to) }));
   };
 
-  // A day typed in a box does not always reach the picker's onChange: read both boxes when one is left
-  const syncTypedPeriod = () => {
-    const from = parseTypedDate((document.getElementById('transactions-start-date') as HTMLInputElement)?.value);
-    const to = parseTypedDate((document.getElementById('transactions-end-date') as HTMLInputElement)?.value);
+  // A day typed in a box does not always reach the picker's onChange: read the box when it is left. Each box
+  // only sets its own end of the period, never the other one (#997)
+  const syncTypedDay = (end: 'from' | 'to', typedValue?: string) => {
+    const box = document.getElementById(end === 'from' ? 'transactions-start-date' : 'transactions-end-date');
+    const value = typedValue ?? (box as HTMLInputElement | null)?.value;
+    if (value === undefined) {
+      return;
+    }
+    const typed = parseTypedDate(value);
     const day = (date: Date | null) => (date ? date.getTime() : null);
-    if (day(from) !== day(fromDate) || day(to) !== day(toDate)) {
-      changePeriod(from, to);
+    if (end === 'from' && day(typed) !== day(fromDate)) {
+      changePeriod(typed, toDate);
+    } else if (end === 'to' && day(typed) !== day(toDate)) {
+      changePeriod(fromDate, typed);
     }
   };
 
@@ -226,24 +233,36 @@ const Transactions: React.FC<TransactionsProps> = ({ stockItemUuid, defaultPerio
               name={'TransactionLocationUuid'}
               placeholder={t('filterByLocation', 'Filter by Location')}
             />
+            {/* Two single pickers, not a range: a range picker restarts its selection on every click, so choosing
+                one day emptied the other, and the list reloading mid-selection dropped the first pick (#997) */}
             <DatePicker
-              datePickerType="range"
+              datePickerType="single"
               dateFormat={DATE_PICKER_CONTROL_FORMAT}
               locale={datePickerLocale(i18n.language)}
               {...datePickerMonthLabels(t)}
-              onChange={(dates: Date[]) => changePeriod(dates?.[0] ?? null, dates?.[1] ?? null)}
-              onClose={syncTypedPeriod}
-              value={[fromDate, toDate]}
+              onChange={(dates: Date[]) => changePeriod(dates?.[0] ?? null, toDate)}
+              onClose={() => syncTypedDay('from')}
+              value={fromDate}
             >
               <DatePickerInput
                 id="transactions-start-date"
-                onBlur={syncTypedPeriod}
+                onBlur={(event) => syncTypedDay('from', event.target.value)}
                 labelText={t('startDate', 'Start date')}
                 placeholder={DATE_PICKER_FORMAT}
               />
+            </DatePicker>
+            <DatePicker
+              datePickerType="single"
+              dateFormat={DATE_PICKER_CONTROL_FORMAT}
+              locale={datePickerLocale(i18n.language)}
+              {...datePickerMonthLabels(t)}
+              onChange={(dates: Date[]) => changePeriod(fromDate, dates?.[0] ?? null)}
+              onClose={() => syncTypedDay('to')}
+              value={toDate}
+            >
               <DatePickerInput
                 id="transactions-end-date"
-                onBlur={syncTypedPeriod}
+                onBlur={(event) => syncTypedDay('to', event.target.value)}
                 labelText={t('endDate', 'End date')}
                 placeholder={DATE_PICKER_FORMAT}
               />

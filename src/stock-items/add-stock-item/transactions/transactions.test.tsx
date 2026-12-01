@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { type StockItemInventoryFilter, useStockItem, useStockItemTransactions } from '../../stock-items.resource';
 import {
   fetchBinCardTransactions,
@@ -265,6 +265,68 @@ describe('Stock item transactions', () => {
     expect(parseTypedDate('')).toBeNull();
     expect(parseTypedDate('31/02/2026')).toBeNull();
     expect(parseTypedDate('24/11')).toBeNull();
+  });
+
+  describe('start and end dates (#997)', () => {
+    const november = { from: new Date(2026, 10, 1), to: new Date(2026, 10, 30) };
+    const lastFilter = () => vi.mocked(useStockItemTransactions).mock.calls.at(-1)[0] as StockItemInventoryFilter;
+    const startBox = () => screen.getByLabelText<HTMLInputElement>('t:startDate');
+    const endBox = () => screen.getByLabelText<HTMLInputElement>('t:endDate');
+    // Each picker has its own calendar, the start one first
+    const calendarDay = (picker: 'start' | 'end', label: string) =>
+      screen.getAllByLabelText(label)[picker === 'start' ? 0 : 1];
+
+    it('opens on the period given, each box with its own day', () => {
+      mockResources();
+      render(<Transactions stockItemUuid="item-uuid" defaultPeriod={november} />);
+      expect(startBox().value).toBe('01/11/2026');
+      expect(endBox().value).toBe('30/11/2026');
+      // Two calendars: one per box, not one range
+      expect(screen.getAllByLabelText('November 10, 2026')).toHaveLength(2);
+    });
+
+    it('keeps the end date when a start day is picked in the calendar, and the reverse', () => {
+      mockResources();
+      render(<Transactions stockItemUuid="item-uuid" defaultPeriod={november} />);
+
+      fireEvent.click(startBox());
+      fireEvent.click(calendarDay('start', 'November 10, 2026'));
+      expect(startBox().value).toBe('10/11/2026');
+      expect(endBox().value).toBe('30/11/2026');
+      expect(new Date(lastFilter().dateMin)).toEqual(new Date(2026, 10, 10));
+      expect(new Date(lastFilter().dateMax)).toEqual(new Date(2026, 10, 30, 23, 59, 59, 999));
+
+      fireEvent.click(endBox());
+      fireEvent.click(calendarDay('end', 'November 20, 2026'));
+      expect(startBox().value).toBe('10/11/2026');
+      expect(endBox().value).toBe('20/11/2026');
+      expect(new Date(lastFilter().dateMin)).toEqual(new Date(2026, 10, 10));
+      expect(new Date(lastFilter().dateMax)).toEqual(new Date(2026, 10, 20, 23, 59, 59, 999));
+    });
+
+    it('keeps the other date when a day is typed in one box', () => {
+      mockResources();
+      render(<Transactions stockItemUuid="item-uuid" defaultPeriod={november} />);
+
+      fireEvent.change(startBox(), { target: { value: '05/11/2026' } });
+      fireEvent.blur(startBox());
+      expect(endBox().value).toBe('30/11/2026');
+      expect(new Date(lastFilter().dateMin)).toEqual(new Date(2026, 10, 5));
+      expect(new Date(lastFilter().dateMax)).toEqual(new Date(2026, 10, 30, 23, 59, 59, 999));
+
+      fireEvent.change(endBox(), { target: { value: '15/11/2026' } });
+      fireEvent.blur(endBox());
+      expect(startBox().value).toBe('05/11/2026');
+      expect(new Date(lastFilter().dateMin)).toEqual(new Date(2026, 10, 5));
+      expect(new Date(lastFilter().dateMax)).toEqual(new Date(2026, 10, 15, 23, 59, 59, 999));
+
+      // Emptying one box drops only its own end of the period
+      fireEvent.change(startBox(), { target: { value: '' } });
+      fireEvent.blur(startBox());
+      expect(endBox().value).toBe('15/11/2026');
+      expect(lastFilter().dateMin).toBeNull();
+      expect(lastFilter().dateMax).not.toBeNull();
+    });
   });
 
   describe('bin card balance (#945)', () => {
