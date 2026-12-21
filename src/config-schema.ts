@@ -29,6 +29,15 @@ export const configSchema = {
     _default: 'Health Center',
     _description: 'The facility name shown on requisition, stock transfer and goods received printouts',
   },
+  hiddenOperationTypes: {
+    _type: Type.Array,
+    _elements: {
+      _type: Type.String,
+    },
+    _default: [],
+    _description:
+      'The codes of the operation types (for example "requisition" or "transferout") that are left out of the Start new menu and of the operation type filter on the Operations page. Existing operations of these types are still listed and can be opened, and what users are allowed to do is not changed. Empty by default, which offers every type',
+  },
   logo: {
     src: {
       _type: Type.String,
@@ -144,6 +153,7 @@ export type ConfigObject = {
   enablePrintButton: boolean;
   expiredStockReasonUUIDs: Array<string>;
   facilityName: string;
+  hiddenOperationTypes: Array<string>;
   logo: {
     src: string;
     alt: string;

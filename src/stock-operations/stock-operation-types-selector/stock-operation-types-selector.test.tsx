@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SWRConfig } from 'swr';
-import { type FetchResponse, launchWorkspace2, openmrsFetch } from '@openmrs/esm-framework';
+import { type FetchResponse, launchWorkspace2, openmrsFetch, useConfig } from '@openmrs/esm-framework';
 import {
   TASK_STOCKMANAGEMENT_STOCKOPERATIONS_APPROVE,
   TASK_STOCKMANAGEMENT_STOCKOPERATIONS_MUTATE,
@@ -22,6 +22,38 @@ describe('StockOperationTypesSelector', () => {
               privileges: [
                 { privilege: TASK_STOCKMANAGEMENT_STOCKOPERATIONS_MUTATE, operationType: 'receipt' },
                 { privilege: TASK_STOCKMANAGEMENT_STOCKOPERATIONS_APPROVE, operationType: 'disposed' },
+              ],
+            }
+          : {
+              results: [
+                { operationType: 'receipt', name: 'Receipt' },
+                { operationType: 'disposed', name: 'Disposal' },
+              ],
+            },
+      } as FetchResponse),
+    );
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockOperationTypesSelector />
+      </SWRConfig>,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Start new' }));
+
+    expect(screen.getByRole('menuitem', { name: 'Receipt' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Disposal' })).not.toBeInTheDocument();
+  });
+
+  it('leaves out the operation types listed in hiddenOperationTypes', async () => {
+    const user = userEvent.setup();
+    vi.mocked(useConfig).mockReturnValue({ hiddenOperationTypes: ['disposed'] });
+    mockOpenmrsFetch.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.includes('/stockmanagement/session')
+          ? {
+              privileges: [
+                { privilege: TASK_STOCKMANAGEMENT_STOCKOPERATIONS_MUTATE, operationType: 'receipt' },
+                { privilege: TASK_STOCKMANAGEMENT_STOCKOPERATIONS_MUTATE, operationType: 'disposed' },
               ],
             }
           : {

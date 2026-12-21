@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useMemo } from 'react';
 import useSWRImmutable from 'swr/immutable';
 import { ButtonSkeleton, MenuButton, MenuItem } from '@carbon/react';
 import { useTranslation } from 'react-i18next';
-import { openmrsFetch, restBaseUrl, showSnackbar } from '@openmrs/esm-framework';
+import { openmrsFetch, restBaseUrl, showSnackbar, useConfig } from '@openmrs/esm-framework';
+import { type ConfigObject } from '../../config-schema';
 import { TASK_STOCKMANAGEMENT_STOCKOPERATIONS_MUTATE } from '../../constants';
 import { OperationType, type StockOperationType } from '../../core/api/types/stockOperation/StockOperationType';
+import { withoutHiddenOperationTypes } from '../hidden-operation-types';
 import { launchStockoperationAddOrEditWorkSpace } from '../stock-operation.utils';
 import useFilteredOperationTypesByRoles from '../stock-operations-forms/hooks/useFilteredOperationTypesByRoles';
 
@@ -12,11 +14,16 @@ const ALLOW_STOCK_ISSUE_WITHOUT_REQUISITION = 'stockmanagement.allowStockIssueWi
 
 const StockOperationTypesSelector = () => {
   const { t } = useTranslation();
+  const { hiddenOperationTypes } = useConfig<ConfigObject>();
   const {
     error,
     isLoading: isOpTypesLoading,
-    operationTypes,
+    operationTypes: permittedOperationTypes,
   } = useFilteredOperationTypesByRoles(TASK_STOCKMANAGEMENT_STOCKOPERATIONS_MUTATE);
+  const operationTypes = useMemo(
+    () => withoutHiddenOperationTypes(permittedOperationTypes, hiddenOperationTypes),
+    [permittedOperationTypes, hiddenOperationTypes],
+  );
 
   const hasStockIssue = operationTypes.some((op) => op.operationType === OperationType.STOCK_ISSUE_OPERATION_TYPE);
   const { data: settingData, isLoading: isSettingLoading } = useSWRImmutable<{

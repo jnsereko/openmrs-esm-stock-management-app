@@ -119,6 +119,8 @@ These must be configured to match your OpenMRS concept dictionary. These UUIDs l
 
 - **`autoPopulateResponsiblePerson`** _(default: false)_ - When enabled, automatically fills in the currently logged-in user as the responsible person for stock operations. Saves time for single-user workflows but may not be appropriate for multi-user scenarios.
 
+- **`hiddenOperationTypes`** _(default: [])_ - Codes of operation types (for example `"requisition"` or `"transferout"`) to leave out of the Start new menu and of the operation type filter on the Operations page. Existing operations of those types are still listed and can be opened, and user permissions are not changed.
+
 - **`enablePrintButton`** _(default: true)_ - Controls whether print buttons appear in the stock management interface. Set to false if printing capabilities are not needed or if using custom printing solutions.
 
 - **`printItemCost`** _(default: false)_ - When enabled, includes item costs on printed reports and documents. Enable only if cost information should be visible on printed materials.

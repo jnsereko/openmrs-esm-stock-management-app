@@ -2,7 +2,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { type FetchResponse } from '@openmrs/esm-framework';
+import { type FetchResponse, useConfig } from '@openmrs/esm-framework';
 import { StockFilters } from '../constants';
 import { getStockOperationTypes } from '../stock-lookups/stock-lookups.resource';
 import StockOperationsFilters from './stock-operations-filters.component';
@@ -34,6 +34,27 @@ describe('operation type filter', () => {
     await user.click(await screen.findByText('Receipt'));
 
     expect(onFilterChange).toHaveBeenLastCalledWith(['receipt'], StockFilters.OPERATION);
+  });
+});
+
+describe('operation type filter with hidden operation types', () => {
+  it('leaves out the types listed in hiddenOperationTypes', async () => {
+    const user = userEvent.setup();
+    vi.mocked(useConfig).mockReturnValue({ hiddenOperationTypes: ['adjustment'] });
+    vi.mocked(getStockOperationTypes).mockResolvedValue({
+      data: {
+        results: [
+          { operationType: 'adjustment', name: 'Adjustment' },
+          { operationType: 'receipt', name: 'Receipt' },
+        ],
+      },
+    } as FetchResponse);
+    render(<StockOperationsFilters filterName={StockFilters.OPERATION} onFilterChange={vi.fn()} />);
+
+    await user.click(await screen.findByRole('combobox'));
+
+    expect(await screen.findByText('Receipt')).toBeInTheDocument();
+    expect(screen.queryByText('Adjustment')).not.toBeInTheDocument();
   });
 });
 
