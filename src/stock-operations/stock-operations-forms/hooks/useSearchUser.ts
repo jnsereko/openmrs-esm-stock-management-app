@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useConfig } from '@openmrs/esm-framework';
+import { type ConfigObject } from '../../../config-schema';
 import {
   type ConceptFilterCriteria,
   type UserFilterCriteria,
@@ -16,9 +18,18 @@ const useSearchUser = (filter?: ConceptFilterCriteria) => {
   );
 
   const {
-    items: { results: userList },
+    items: { results },
     isLoading,
   } = useUsers(conceptFilter);
+  const { responsiblePersonExcludedRoles } = useConfig<ConfigObject>();
+
+  const userList = useMemo(() => {
+    const excludedRoles = new Set((responsiblePersonExcludedRoles ?? []).map((role) => role.trim().toLowerCase()));
+    if (!excludedRoles.size) return results;
+
+    const isExcluded = (roleName?: string) => excludedRoles.has(roleName?.trim().toLowerCase());
+    return results?.filter((user) => !user.roles?.some((role) => isExcluded(role.display) || isExcluded(role.role)));
+  }, [results, responsiblePersonExcludedRoles]);
 
   const [searchString, setSearchString] = useState(null);
 

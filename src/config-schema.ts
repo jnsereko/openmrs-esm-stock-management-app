@@ -88,6 +88,15 @@ export const configSchema = {
     _default: false,
     _description: 'Whether to include item costs on the printout',
   },
+  responsiblePersonExcludedRoles: {
+    _type: Type.Array,
+    _elements: {
+      _type: Type.String,
+    },
+    _default: [],
+    _description:
+      'The names of roles whose users are left out of the Responsible Person list of a stock operation, for example the roles of system and integration accounts. Role names are matched whatever their case. Empty by default, which lists every user',
+  },
   stockAdjustmentReasonUUID: {
     _type: Type.ConceptUuid,
     _description: 'UUID for the stock adjustment reasons',
@@ -156,6 +165,7 @@ export type ConfigObject = {
   poorQualityStockReasonUUIDs: Array<string>;
   printBalanceOnHand: boolean;
   printItemCost: boolean;
+  responsiblePersonExcludedRoles: Array<string>;
   stockAdjustmentReasonUUID: string;
   stockItemCategoryUUID: string;
   stockLocationTags: Array<string>;
